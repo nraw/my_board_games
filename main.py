@@ -3,6 +3,8 @@ from loguru import logger
 from retry import retry
 
 from my_board_games.bgg_api import BGGClient
+from my_board_games.days_since_history import (get_days_since_history,
+                                                save_days_since_history)
 from my_board_games.get_metrics import get_metrics
 #  from my_board_games.get_bbb_games import get_bbb_games
 from my_board_games.get_ratings import add_ratings, get_personal_ratings
@@ -49,6 +51,10 @@ def main():
     logger.info("Create metrics")
     metrics = get_metrics()
     logger.info("Obtained metrics")
+    logger.info("Back-computing days since last played history")
+    owned_names = suggested_players.loc[suggested_players.is_best_player, "name"]
+    save_days_since_history(get_days_since_history(logged_plays, owned_names))
+    logger.info("Saved days since last played history")
 
     #  logger.info("Charting")
     #  make_charts(suggested_players)

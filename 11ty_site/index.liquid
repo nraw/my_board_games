@@ -94,6 +94,14 @@ permalink: "index{{filter.all_players}}.html"
             color: #ef4444 !important; /* red-500 */
             background-color: rgba(239, 68, 68, 0.15);
         }
+        /* Days-since-last-played history chart */
+        .days-since-chart { --ds-line:#257de0; --ds-grid:#e7e7e7; --ds-axis:#c2c2c2; --ds-ink:#666666; --ds-surface:#ffffff; position:relative; margin:0.5rem 0 1rem; }
+        @media (prefers-color-scheme: dark) {
+            .days-since-chart { --ds-line:#338ced; --ds-grid:#334155; --ds-axis:#475569; --ds-ink:#94a3b8; --ds-surface:#1e293b; }
+        }
+        .days-since-plot svg { display:block; width:100%; height:220px; overflow:visible; }
+        .days-since-tooltip { position:absolute; pointer-events:none; background:#1f2937; color:#fff; padding:4px 8px; border-radius:6px; font-size:12px; white-space:nowrap; transform:translate(-50%,-110%); }
+        .days-since-tooltip strong { font-weight:600; }
 	</style>
 </head>
 
@@ -285,6 +293,16 @@ permalink: "index{{filter.all_players}}.html"
 								<span class="text-sm text-slate-400 w-1/2">Average number of days since last played:</span>
 								<span class="font-semibold px-4">{{ metrics.average_days_since_last_played | round: 2 }}</span>
 						</li>
+						{% if days_since_history %}
+						<li>
+								<figure id="days-since-chart" class="days-since-chart" aria-label="Average days since last played over time">
+										<div class="days-since-plot"></div>
+										<div class="days-since-tooltip" hidden></div>
+										<figcaption class="text-xs text-slate-400">Back-computed from logged plays for games currently in the collection.</figcaption>
+								</figure>
+								<script id="days-since-data" type="application/json">{{ days_since_history | json }}</script>
+						</li>
+						{% endif %}
 						<li class="flex items-center">
 								<span class="text-sm text-slate-400 w-1/2">Game that hasn't been played in the longest:</span>
 								<span class="font-semibold px-4 w-1/2">{{ metrics.game_played_latest }}</span>
@@ -1072,6 +1090,77 @@ applyAllFilters();
 		document.querySelectorAll('.sorting_container').forEach(container => {
 			observer.observe(container, { childList: true });
 		});
+	</script>
+	<script>
+(function () {
+	const fig = document.getElementById("days-since-chart");
+	const dataEl = document.getElementById("days-since-data");
+	if (!fig || !dataEl) return;
+	const data = JSON.parse(dataEl.textContent).map(d => ({ t: new Date(d.date), v: d.average_days_since_last_played, label: d.date }));
+	if (data.length < 2) return;
+	const plot = fig.querySelector(".days-since-plot");
+	const tip = fig.querySelector(".days-since-tooltip");
+	const NS = "http://www.w3.org/2000/svg";
+	const el = (name, attrs) => { const e = document.createElementNS(NS, name); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
+
+	function draw() {
+		plot.replaceChildren();
+		const W = plot.clientWidth || 600, H = 220, m = { t: 10, r: 12, b: 24, l: 40 };
+		const t0 = data[0].t.getTime(), t1 = data[data.length - 1].t.getTime();
+		const vmax = Math.max(...data.map(d => d.v));
+		const step = Math.pow(10, Math.floor(Math.log10(vmax || 1)));
+		const tickStep = [1, 2, 5, 10].map(k => k * step).find(s => vmax / s <= 5);
+		const ymax = Math.ceil(vmax / tickStep) * tickStep || 1;
+		const x = t => m.l + (t - t0) / (t1 - t0) * (W - m.l - m.r);
+		const y = v => H - m.b - v / ymax * (H - m.t - m.b);
+		const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img" });
+		const title = el("title", {}); title.textContent = "Average days since last played over time"; svg.appendChild(title);
+
+		for (let v = 0; v <= ymax; v += tickStep) {
+			svg.appendChild(el("line", { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), stroke: v === 0 ? "var(--ds-axis)" : "var(--ds-grid)", "stroke-width": 1 }));
+			const lbl = el("text", { x: m.l - 6, y: y(v) + 4, "text-anchor": "end", "font-size": 11, fill: "var(--ds-ink)" });
+			lbl.textContent = v; svg.appendChild(lbl);
+		}
+		const y0 = new Date(t0).getFullYear(), y1 = new Date(t1).getFullYear();
+		const yearEvery = Math.max(1, Math.ceil((y1 - y0 + 1) / Math.max(1, Math.floor((W - m.l - m.r) / 60))));
+		for (let yr = y0 + 1; yr <= y1; yr += yearEvery) {
+			const tx = x(new Date(yr, 0, 1).getTime());
+			const lbl = el("text", { x: tx, y: H - 6, "text-anchor": "middle", "font-size": 11, fill: "var(--ds-ink)" });
+			lbl.textContent = yr; svg.appendChild(lbl);
+		}
+		const d = data.map((p, i) => `${i ? "L" : "M"}${x(p.t.getTime()).toFixed(1)},${y(p.v).toFixed(1)}`).join("");
+		svg.appendChild(el("path", { d, fill: "none", stroke: "var(--ds-line)", "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+
+		const cross = el("line", { y1: m.t, y2: H - m.b, stroke: "var(--ds-axis)", "stroke-width": 1, visibility: "hidden" });
+		const dot = el("circle", { r: 4, fill: "var(--ds-line)", stroke: "var(--ds-surface)", "stroke-width": 2, visibility: "hidden" });
+		svg.append(cross, dot);
+		const hit = el("rect", { x: m.l, y: 0, width: W - m.l - m.r, height: H, fill: "transparent" });
+		svg.appendChild(hit);
+
+		const show = clientX => {
+			const r = svg.getBoundingClientRect();
+			const px = (clientX - r.left) * W / r.width;
+			const t = t0 + (px - m.l) / (W - m.l - m.r) * (t1 - t0);
+			let best = data[0];
+			for (const p of data) if (Math.abs(p.t - t) < Math.abs(best.t - t)) best = p;
+			const bx = x(best.t.getTime()), by = y(best.v);
+			cross.setAttribute("x1", bx); cross.setAttribute("x2", bx); cross.setAttribute("visibility", "visible");
+			dot.setAttribute("cx", bx); dot.setAttribute("cy", by); dot.setAttribute("visibility", "visible");
+			const strong = document.createElement("strong");
+			strong.textContent = best.v.toFixed(1) + " days";
+			tip.replaceChildren(strong, document.createTextNode(" · " + best.label));
+			tip.style.left = (bx * r.width / W) + "px";
+			tip.style.top = (by * r.height / H) + "px";
+			tip.hidden = false;
+		};
+		const hide = () => { cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); tip.hidden = true; };
+		hit.addEventListener("pointermove", e => show(e.clientX));
+		hit.addEventListener("pointerleave", hide);
+		plot.appendChild(svg);
+	}
+	draw();
+	window.addEventListener("resize", draw);
+})();
 	</script>
 </body>
 
