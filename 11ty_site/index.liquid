@@ -178,6 +178,7 @@ permalink: "index{{filter.all_players}}.html"
 						{% if game.players ==player_count or player_count == -1%}
 						{% assign days_since = game.days_since_last_played | at_most: 360 %}
 						<a class="shadow p-1 mx-2 my-1 text-sm rounded sortable game-card" href="{{ game.url }}" target="_blank"
+							data-id="{{ game.id }}"
 							data-name="{{ game.name}}"
 							data-rating="{{ game.rating}}"
 							data-averageweight="{{ game.stats.averageweight }}"
@@ -190,7 +191,8 @@ permalink: "index{{filter.all_players}}.html"
 							data-days="{{ game.days_since_last_played}}"
 							data-size="{{ game.size }}"
 							data-url="{{ game.url }}"
-							data-players="{{ game.players }}"
+							data-minplayers="{{ game.minplayers }}"
+							data-maxplayers="{{ game.maxplayers }}"
 							data-thumbnail="{{ game.thumbnail }}"
 							data-marketplace="{{ game.marketplace_price }}"
 							>
@@ -379,13 +381,13 @@ permalink: "index{{filter.all_players}}.html"
 	</div>
 
 	<!-- Game Details Modal -->
-	<div id="game-modal" class="fixed inset-0 z-50 hidden overflow-y-auto" aria-hidden="true">
-		<div class="flex items-center justify-center min-h-screen px-4 pt-4 pb-20 text-center sm:block sm:p-0">
+	<div id="game-modal" class="fixed inset-0 z-50 hidden overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="modal-title" aria-hidden="true">
+		<div class="flex items-center justify-center min-h-screen p-4">
 			<!-- Background overlay -->
-			<div class="fixed inset-0 transition-opacity bg-gray-500 bg-opacity-75 dark:bg-gray-900 dark:bg-opacity-80"></div>
+			<div id="modal-overlay" class="fixed inset-0 bg-gray-500/75 dark:bg-gray-900/80"></div>
 			
 			<!-- Modal panel -->
-			<div class="inline-block align-bottom bg-white dark:bg-slate-800 rounded-lg px-4 pt-5 pb-4 text-left overflow-hidden shadow-xl transform transition-all sm:my-8 sm:align-middle sm:max-w-lg sm:w-full sm:p-6">
+			<div class="relative w-full max-w-lg bg-white dark:bg-slate-800 rounded-lg p-4 sm:p-6 shadow-xl">
 				<!-- Modal header -->
 				<div class="flex justify-between items-start mb-4">
 					<h3 id="modal-title" class="text-lg font-medium text-gray-900 dark:text-white pr-4">
@@ -454,9 +456,12 @@ permalink: "index{{filter.all_players}}.html"
 					</div>
 				</div>
 				
+				<!-- Description (loaded on demand) -->
+				<div id="modal-description" class="mt-4 max-h-60 overflow-y-auto whitespace-pre-line text-sm text-gray-700 dark:text-gray-300" tabindex="0" role="region" aria-label="Description" aria-live="polite"></div>
+
 				<!-- Modal footer -->
 				<div class="mt-6 flex flex-col sm:flex-row gap-3">
-					<a id="modal-bgg-link" href="#" target="_blank" class="inline-flex justify-center items-center px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-md transition-colors">
+					<a id="modal-bgg-link" href="#" target="_blank" rel="noopener" class="inline-flex justify-center items-center px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-md transition-colors">
 						<i data-lucide="external-link" class="w-4 h-4 mr-2"></i>
 						View on BoardGameGeek
 					</a>
@@ -542,9 +547,6 @@ function reorderDivs(skipCycle = false) {
 	// Reattach event listeners after DOM recreation
 	if (typeof attachSwipeListeners === 'function') {
 		attachSwipeListeners();
-	}
-	if (typeof addGameCardListeners === 'function') {
-		addGameCardListeners();
 	}
 
 	if (!skipCycle) {
@@ -955,7 +957,7 @@ applyAllFilters();
 	<script>
 		// Game Details Modal functionality
 		const modal = document.getElementById('game-modal');
-		const modalOverlay = modal.querySelector('.fixed.inset-0.transition-opacity');
+		const modalOverlay = document.getElementById('modal-overlay');
 		const modalClose = document.getElementById('modal-close');
 		const modalCancel = document.getElementById('modal-cancel');
 		
@@ -972,19 +974,57 @@ applyAllFilters();
 		const modalProgressBar = document.getElementById('modal-progress-bar');
 		const modalBestPlayer = document.getElementById('modal-best-player');
 		const modalBggLink = document.getElementById('modal-bgg-link');
+		const modalDescription = document.getElementById('modal-description');
 
-		// Add click listeners to all game cards
-		function addGameCardListeners() {
-			// Temporarily disabled - let links go to BGG directly
-			/*
-			document.querySelectorAll('.game-card').forEach(card => {
-				card.addEventListener('click', function(e) {
-					e.preventDefault();
-					showGameModal(this);
-				});
-			});
-			*/
+		let openedCard = null;
+		let descriptionsPromise = null;
+
+		// Fetch all descriptions once, on first use; a failed request is retried next time
+		function loadDescriptions() {
+			if (!descriptionsPromise) {
+				descriptionsPromise = fetch("{{ '/game_descriptions.json' | url }}")
+					.then(response => {
+						if (!response.ok) throw new Error(`HTTP ${response.status}`);
+						return response.json();
+					})
+					.catch(error => {
+						descriptionsPromise = null;
+						throw error;
+					});
+			}
+			return descriptionsPromise;
 		}
+
+		async function showDescription(gameCard) {
+			modalDescription.textContent = 'Loading description…';
+			modalDescription.setAttribute('aria-busy', 'true');
+			let text;
+			try {
+				const descriptions = await loadDescriptions();
+				text = descriptions[gameCard.dataset.id] || 'No description available.';
+			} catch (error) {
+				text = 'Could not load the description.';
+			}
+			// Another game may have been opened while this one was loading
+			if (openedCard !== gameCard) return;
+			modalDescription.textContent = text;
+			modalDescription.scrollTop = 0;
+			modalDescription.setAttribute('aria-busy', 'false');
+		}
+
+		function formatPlayers(min, max) {
+			if (!min || !max) return min || max || '-';
+			return min === max ? min : `${min}–${max}`;
+		}
+
+		// Delegated, so it keeps working when sorting recreates the card order
+		document.getElementById('container').addEventListener('click', function(e) {
+			const card = e.target.closest('.game-card');
+			// Modified clicks still open BGG in a new tab or window
+			if (!card || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+			e.preventDefault();
+			showGameModal(card);
+		});
 
 		// Show modal with game details
 		function showGameModal(gameCard) {
@@ -992,7 +1032,7 @@ applyAllFilters();
 				name: gameCard.dataset.name,
 				rating: gameCard.dataset.rating,
 				numplays: gameCard.dataset.numplays,
-				players: gameCard.dataset.players,
+				players: formatPlayers(gameCard.dataset.minplayers, gameCard.dataset.maxplayers),
 				playingtime: gameCard.dataset.playingtime,
 				averageweight: gameCard.dataset.averageweight,
 				average: gameCard.dataset.average,
@@ -1015,7 +1055,7 @@ applyAllFilters();
 			}
 			modalRating.textContent = gameData.rating || '-';
 			modalNumplays.textContent = gameData.numplays || '0';
-			modalPlayers.textContent = gameData.players || '-';
+			modalPlayers.textContent = gameData.players;
 			modalPlaytime.textContent = gameData.playingtime || '-';
 			modalWeight.textContent = gameData.averageweight ? parseFloat(gameData.averageweight).toFixed(1) : '-';
 			modalAverage.textContent = gameData.average ? parseFloat(gameData.average).toFixed(1) : '-';
@@ -1026,7 +1066,7 @@ applyAllFilters();
 			const daysLimit = Math.min(daysSince, 360);
 			const progressPercent = (daysLimit / 3.6);
 			
-			modalDays.textContent = daysSince > 359 ? '360+ days ago' : `${daysSince} days ago`;
+			modalDays.textContent = !gameData.days ? 'Never' : daysSince > 359 ? '360+ days ago' : `${daysSince} days ago`;
 			modalProgressBar.style.width = `${progressPercent}%`;
 			modalProgressBar.className = daysSince > 359 
 				? 'bg-red-600 dark:bg-red-500 flex flex-col justify-center rounded-full overflow-hidden transition duration-500'
@@ -1038,6 +1078,9 @@ applyAllFilters();
 			} else {
 				modalBestPlayer.classList.add('hidden');
 			}
+
+			openedCard = gameCard;
+			showDescription(gameCard);
 
 			// Show modal - set aria-hidden before removing hidden class
 			modal.setAttribute('aria-hidden', 'false');
@@ -1057,10 +1100,12 @@ applyAllFilters();
 
 		// Hide modal
 		function hideGameModal() {
-			// Set aria-hidden before adding hidden class
+			document.body.style.overflow = '';
+			// Return focus before hiding, without moving the page
+			if (openedCard) openedCard.focus({ preventScroll: true });
+			openedCard = null;
 			modal.setAttribute('aria-hidden', 'true');
 			modal.classList.add('hidden');
-			document.body.style.overflow = '';
 		}
 
 		// Event listeners for closing modal
@@ -1069,27 +1114,19 @@ applyAllFilters();
 		modalOverlay.addEventListener('click', hideGameModal);
 
 		// Keyboard navigation
-		modal.addEventListener('keydown', function(e) {
+		document.addEventListener('keydown', function(e) {
+			if (!openedCard) return;
 			if (e.key === 'Escape') {
 				hideGameModal();
+			} else if (e.key === 'Tab') {
+				// Keep focus inside the modal
+				const focusable = [modalClose, modalDescription, modalBggLink, modalCancel];
+				const step = e.shiftKey ? -1 : 1;
+				const index = focusable.indexOf(document.activeElement);
+				const next = index === -1 ? 0 : (index + step + focusable.length) % focusable.length;
+				e.preventDefault();
+				focusable[next].focus();
 			}
-		});
-
-		// Initialize modal functionality
-		addGameCardListeners();
-		
-		// Re-add listeners when DOM changes (for sorting/filtering)
-		const observer = new MutationObserver(function(mutations) {
-			mutations.forEach(function(mutation) {
-				if (mutation.type === 'childList') {
-					addGameCardListeners();
-				}
-			});
-		});
-		
-		// Observe changes to game containers
-		document.querySelectorAll('.sorting_container').forEach(container => {
-			observer.observe(container, { childList: true });
 		});
 	</script>
 	<script>

@@ -13,6 +13,7 @@ from my_board_games.get_suggested_players import get_suggested_players
 from my_board_games.logged_plays import add_logged_plays, get_logged_plays
 from my_board_games.make_charts import make_charts
 from my_board_games.get_marketplace import add_marketplace_prices, get_marketplace_listings
+from my_board_games.save_game_descriptions import save_game_descriptions
 from my_board_games.settings import conf
 
 
@@ -45,6 +46,8 @@ def main():
     #  sizes = get_sizes(game_ids)
     #  games = add_sizes(games, sizes)
     #  logger.info("Added sizes to metadata")
+    save_game_descriptions(games)
+    logger.info("Saved game descriptions")
     logger.info("Getting suggested players table")
     suggested_players = get_suggested_players(games)
     logger.info("Got suggested players table")

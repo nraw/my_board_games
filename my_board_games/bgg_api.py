@@ -1,5 +1,6 @@
 """Direct BoardGameGeek XML API client without external dependencies."""
 
+import html
 import os
 import time
 import xml.etree.ElementTree as ET
@@ -293,6 +294,9 @@ class BGGClient:
         thumbnail_elem = item.find("thumbnail")
         thumbnail = thumbnail_elem.text if thumbnail_elem is not None else None
 
+        # Get description (BGG double-escapes it, so entities survive XML parsing)
+        description = html.unescape(item.findtext("description") or "").strip()
+
         # Get player count
         min_players_elem = item.find("minplayers")
         max_players_elem = item.find("maxplayers")
@@ -369,6 +373,7 @@ class BGGClient:
             "id": game_id,
             "name": name,
             "thumbnail": thumbnail,
+            "description": description,
             "minplayers": min_players,
             "maxplayers": max_players,
             "stats": self._parse_stats(item),

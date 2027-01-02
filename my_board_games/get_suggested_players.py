@@ -23,7 +23,10 @@ def get_suggested_players(games):
                 suggested_players += [game_player]
     suggested_players = pd.DataFrame(suggested_players)
     suggested_players = suggested_players.merge(
-        games, on=["id", "name"], validate="m:1"
+        # Descriptions are saved separately; here they'd repeat per player count
+        games.drop(columns="description", errors="ignore"),
+        on=["id", "name"],
+        validate="m:1",
     )
     suggested_players = suggested_players.sort_values("average_rating", ascending=False)
     #  extra_rows = create_extra_rows(suggested_players)
